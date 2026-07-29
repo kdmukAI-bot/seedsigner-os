@@ -25,8 +25,20 @@ set -euo pipefail
 # --- config ------------------------------------------------------------------
 BRANCH="${BRANCH:-dev}"
 IMAGES_DIR="${IMAGES_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../images" && pwd)}"
-OUT_IMG="${IMAGES_DIR}/seedsigner_os.${BRANCH}.multiboard.img"
 disk_timestamp="2023/01/01T12:15:05"
+
+# MULTIBOARD_DEV=1 combines the --dev images (seedsigner_os.<branch>.<board>-dev.img)
+# instead of the release ones. Dev images differ in two ways that matter here: they
+# carry a second ext4 data partition, which the output must reproduce, and their
+# boot settings enable the USB gadget + HDMI hotplug and must NOT disable wifi.
+DEVIMG="${MULTIBOARD_DEV:-}"
+if [[ -n "$DEVIMG" ]]; then
+  IMG_SUFFIX="-dev"
+  OUT_IMG="${IMAGES_DIR}/seedsigner_os.${BRANCH}.multiboard-dev.img"
+else
+  IMG_SUFFIX=""
+  OUT_IMG="${IMAGES_DIR}/seedsigner_os.${BRANCH}.multiboard.img"
+fi
 
 # board -> os_prefix subdir (build/routing order)
 BOARDS=(pi0 pi2 pi02w pi4)
@@ -34,8 +46,16 @@ declare -A OS_PREFIX=( [pi0]=armv6 [pi2]=pi2 [pi02w]=pi02w [pi4]=pi4 )
 
 sectorsToBlocks() { echo $(( ( "$1" * 512 ) / 1024 )); }
 sectorsToBytes()  { echo $(( "$1" * 512 )); }
-img_for()    { echo "${IMAGES_DIR}/seedsigner_os.${BRANCH}.${1}.img"; }
-fat_offset() { echo $(( $(/sbin/fdisk -l -o Start "$1" | tail -n 1) * 512 )); }
+img_for()    { echo "${IMAGES_DIR}/seedsigner_os.${BRANCH}.${1}${IMG_SUFFIX}.img"; }
+# The FAT boot filesystem is always partition 1. Take the FIRST partition row, not
+# the last: a dev image has a second (ext4 data) partition, and matching on the last
+# row would hand back the data partition's offset and every mcopy would fail.
+# $1 image, $2 fdisk column, $3 1-based partition index.
+part_field() { /sbin/fdisk -l -o "$2" "$1" | awk -v k="$3" '/^[[:space:]]*[0-9]+[[:space:]]*$/{n++; if(n==k){print $1; exit}}'; }
+fat_offset() { echo $(( $(part_field "$1" Start 1) * 512 )); }
+# Partition 2 (dev images only): where the ext4 data filesystem lives in the source.
+data_start()   { part_field "$1" Start   2; }
+data_sectors() { part_field "$1" Sectors 2; }
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 STAGE="${WORK}/stage"; ROOT="${WORK}/root"
@@ -115,54 +135,42 @@ disable_splash=1
 start_file=start.elf
 fixup_file=fixup.dat
 HDR
+  # Dev images drive the HDMI console and want the radios left alone; release
+  # images turn the radios off on every board that has them. `radio` is emitted
+  # per board section below, so it must be empty (not absent) on the dev path.
+  radio="dtoverlay=disable-wifi
+dtoverlay=disable-bt"
+  if [[ -n "$DEVIMG" ]]; then
+    printf 'hdmi_force_hotplug=1\n'
+    radio=""
+  fi
   for b in "${present[@]}"; do
     case "$b" in
       pi0)   cat <<'A'
 
 # --- ARMv6: Pi 1, Zero, Zero W -> armv6/ ---
-[pi1]
-os_prefix=armv6/
-force_turbo=1
-[pi0]
-os_prefix=armv6/
-force_turbo=1
-[pi0w]
-os_prefix=armv6/
-force_turbo=1
 A
+        # BCM2835 OTG ID-pin role detection is unreliable, so the gadget role is
+        # forced; the Zero 2 W below does not need that.
+        for sect in pi1 pi0 pi0w; do
+          printf '[%s]\nos_prefix=armv6/\nforce_turbo=1\n' "$sect"
+          if [[ -n "$DEVIMG" ]]; then printf 'dtoverlay=dwc2,dr_mode=peripheral\n'; fi
+        done
         ;;
-      pi2)   cat <<'A'
-
-# --- ARMv7: Pi 2 B -> pi2/ ---
-[pi2]
-os_prefix=pi2/
-dtoverlay=disable-wifi
-dtoverlay=disable-bt
-A
+      pi2)   printf '\n# --- ARMv7: Pi 2 B -> pi2/ ---\n[pi2]\nos_prefix=pi2/\n'
+        if [[ -n "$radio" ]]; then printf '%s\n' "$radio"; fi
         ;;
-      pi02w) cat <<'A'
-
-# --- ARMv8 A53: Zero 2 W, Pi 3 -> pi02w/ ---
-[pi02]
-os_prefix=pi02w/
-dtoverlay=disable-wifi
-dtoverlay=disable-bt
-[pi3]
-os_prefix=pi02w/
-dtoverlay=disable-wifi
-dtoverlay=disable-bt
-A
+      pi02w) printf '\n# --- ARMv8 A53: Zero 2 W, Pi 3 -> pi02w/ ---\n'
+        for sect in pi02 pi3; do
+          printf '[%s]\nos_prefix=pi02w/\n' "$sect"
+          if [[ -n "$DEVIMG" ]]; then printf 'dtoverlay=dwc2\n'; fi
+          if [[ -n "$radio" ]]; then printf '%s\n' "$radio"; fi
+        done
         ;;
-      pi4)   cat <<'A'
-
-# --- ARMv8 A72: Pi 4 -> pi4/ (start4.elf overrides the [all] default) ---
-[pi4]
-os_prefix=pi4/
-start_file=start4.elf
-fixup_file=fixup4.dat
-dtoverlay=disable-wifi
-dtoverlay=disable-bt
-A
+      pi4)   printf '\n# --- ARMv8 A72: Pi 4 -> pi4/ (start4.elf overrides the [all] default) ---\n'
+        printf '[pi4]\nos_prefix=pi4/\nstart_file=start4.elf\nfixup_file=fixup4.dat\n'
+        if [[ -n "$DEVIMG" ]]; then printf 'dtoverlay=dwc2\n'; fi
+        if [[ -n "$radio" ]]; then printf '%s\n' "$radio"; fi
         ;;
     esac
   done
@@ -182,19 +190,46 @@ done
 payload_kb=$(du -sk "$STAGE" "$ROOT" | awk '{s+=$1} END{print s}')
 size_mb=$(( payload_kb / 1024 * 130 / 100 + 40 ))
 [[ $size_mb -ge 128 ]] || size_mb=128
-echo "[combine] payload ~$(( payload_kb / 1024 )) MB -> image ${size_mb} MB"
+echo "[combine] payload ~$(( payload_kb / 1024 )) MB -> boot partition ${size_mb} MB"
+
+# Dev images carry a second ext4 partition mounted at /mnt/data (S30devdata), so the
+# combined card must have one too or every board loses its persistent scratch space.
+# It is board-agnostic -- a pristine empty filesystem straight from genimage -- so it
+# is copied verbatim out of the first selected bucket rather than recreated here
+# (mkfs.ext4 is not guaranteed present in this container). It stays the LAST
+# partition, which is what lets S30devdata grow it to fill the card on first boot.
+DATA_SRC=""; DATA_SECTORS=0; total_mb=$size_mb
+if [[ -n "$DEVIMG" ]]; then
+  DATA_SRC="$(img_for "${present[0]}")"
+  DATA_SECTORS="$(data_sectors "$DATA_SRC")"
+  [[ -n "$DATA_SECTORS" && "$DATA_SECTORS" -gt 0 ]] \
+    || { echo "[combine] ERROR: no data partition in $(basename "$DATA_SRC"); is it really a --dev image?" >&2; exit 1; }
+  # +2 MB covers the 1 MB alignment gap sfdisk leaves before partition 1 and rounding.
+  total_mb=$(( size_mb + (DATA_SECTORS + 2047) / 2048 + 2 ))
+  echo "[combine] data partition ${DATA_SECTORS} sectors from $(basename "$DATA_SRC") -> image ${total_mb} MB"
+fi
 
 cd "$WORK"
-dd if=/dev/zero of=disk.img bs=1M count="${size_mb}" status=none
-/sbin/sfdisk disk.img >/dev/null <<EOF
+dd if=/dev/zero of=disk.img bs=1M count="${total_mb}" status=none
+if [[ -n "$DEVIMG" ]]; then
+  # Partition 1 is sized explicitly so partition 2 gets the remainder.
+  /sbin/sfdisk disk.img >/dev/null <<EOF
+label: dos
+label-id: 0xba5eba11
+disk.img1 : type=c, bootable, size=$(( size_mb * 2048 ))
+disk.img2 : type=83
+EOF
+else
+  /sbin/sfdisk disk.img >/dev/null <<EOF
 label: dos
 label-id: 0xba5eba11
 disk.img1 : type=c, bootable
 EOF
+fi
 # Arithmetic context strips the leading whitespace fdisk right-aligns its columns
 # with; mkfs.vfat --offset takes the value as a bare string and rejects " 2048".
-START=$(( $(/sbin/fdisk -l -o Start disk.img | tail -n 1) ))
-SECTORS=$(( $(/sbin/fdisk -l -o Sectors disk.img | tail -n 1) ))
+START=$(( $(part_field disk.img Start 1) ))
+SECTORS=$(( $(part_field disk.img Sectors 1) ))
 # -F 32: the multiboard payload far exceeds a single-board 50 MB image, so FAT16
 # auto-selection would overrun its ~65525-cluster ceiling; FAT32 also matches the
 # type-c (W95 FAT32 LBA) partition.
@@ -221,7 +256,19 @@ for b in "${present[@]}"; do
   mcopy -pm -i "disk.img@@${OFFSET}" "${STAGE}/${pre}/overlays"/* "::${pre}/overlays/"
 done
 
+# --- 6. dev only: copy the ext4 data filesystem into partition 2 -------------
+if [[ -n "$DEVIMG" ]]; then
+  d_out_start="$(part_field disk.img Start   2)"
+  d_out_sect="$(part_field disk.img Sectors 2)"
+  [[ -n "$d_out_start" && "$d_out_sect" -ge "$DATA_SECTORS" ]] \
+    || { echo "[combine] ERROR: output partition 2 (${d_out_sect:-none} sectors) cannot hold ${DATA_SECTORS}" >&2; exit 1; }
+  dd if="$DATA_SRC" of=disk.img bs=512 \
+     skip="$(data_start "$DATA_SRC")" seek="$d_out_start" count="$DATA_SECTORS" \
+     conv=notrunc status=none
+  echo "[combine] data partition written at sector ${d_out_start}"
+fi
+
 mv disk.img "$OUT_IMG"
 ( cd "$IMAGES_DIR" && sha256sum "$(basename "$OUT_IMG")" > "$(basename "$OUT_IMG").sha256" )
-echo "[combine] wrote $(basename "$OUT_IMG") (${size_mb} MB) for buckets: ${present[*]}"
+echo "[combine] wrote $(basename "$OUT_IMG") (${total_mb} MB) for buckets: ${present[*]}"
 cat "${OUT_IMG}.sha256"

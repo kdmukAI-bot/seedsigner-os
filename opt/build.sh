@@ -362,8 +362,11 @@ if ! [ -z ${MULTIBOARD} ]; then
   elif ! [ -z ${PI02W_FLAG} ]; then MB_BOARDS="pi02w"
   elif ! [ -z ${PI4_FLAG} ];   then MB_BOARDS="pi4"
   else MB_BOARDS=""; fi
+  # MULTIBOARD_DEV makes the combine read the <board>-dev.img inputs and carry the
+  # ext4 data partition those images have and the release images do not.
   BRANCH="${seedsigner_app_repo_commit_id:-$seedsigner_app_repo_branch}" \
     MULTIBOARD_BOARDS="${MB_BOARDS}" \
+    MULTIBOARD_DEV="${DEVBUILD:+1}" \
     bash "${cur_dir}/combine-multiboard.sh"
 fi
 
