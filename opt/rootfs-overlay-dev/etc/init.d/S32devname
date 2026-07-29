@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# Dev image: resolve this board's network name once and publish it at
+# /etc/seedsigner-devname, which every consumer reads:
+#
+#   /etc/default/mdnsd   -> mdnsd -H <name>, so the board is <name>.local
+#   S35network           -> udhcpc -x hostname:<name>, so the router's client list
+#                           and its local DNS get a real per-board name
+#   profile.d/prompt.sh  -> the shell prompt, which otherwise shows the system
+#                           hostname and is identical on every board
+#
+# Runs before S35network (which starts the DHCP clients) and before S50mdnsd.
+#
+# The wait exists because the name may come from hostname.txt on the boot (FAT)
+# partition, which mdev mounts asynchronously. Waiting here rather than in each
+# consumer keeps the resolution single-sourced; the cost lands only on dropbear
+# and mdnsd, since S02seedsigner has already started the app by this point.
+#
+# The rootfs is a RAM-resident initramfs, so /etc/seedsigner-devname is recreated
+# on every boot -- which is what makes hostname.txt take effect on the next boot
+# with no reflash.
+
+BOOT_MNT="/mnt/microsd"
+NAME_FILE="/etc/seedsigner-devname"
+WAIT_SECS=8
+
+start() {
+	# Give the boot partition a bounded chance to appear, so an optional
+	# hostname.txt is seen. Falling through without it is not an error: the
+	# serial-derived fallback is still unique per board.
+	i=0
+	while [ $i -lt $WAIT_SECS ]; do
+		grep -q " $BOOT_MNT " /proc/mounts && break
+		sleep 1
+		i=$((i + 1))
+	done
+
+	NAME=$(/usr/sbin/dev-name)
+	printf '%s\n' "$NAME" > "$NAME_FILE"
+	echo "devname: this board is ${NAME} (${NAME}.local)"
+}
+
+stop() {
+	:
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+esac
+
+exit 0

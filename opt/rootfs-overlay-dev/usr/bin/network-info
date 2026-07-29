@@ -1,7 +1,12 @@
 #!/bin/sh
 # Print a quick summary of the device's network state.
 
-echo "hostname: $(hostname)"
+DEVNAME=$(cat /etc/seedsigner-devname 2>/dev/null)
+
+# The advertised name is what reaches the network (mdnsd's .local record and the
+# DHCP hostname option); the system hostname is "seedsigner-os" on every image.
+echo "advertised: ${DEVNAME:-unset} (${DEVNAME:-unset}.local)"
+echo "hostname:   $(hostname)"
 echo
 
 for IFACE in $(ls /sys/class/net 2>/dev/null); do

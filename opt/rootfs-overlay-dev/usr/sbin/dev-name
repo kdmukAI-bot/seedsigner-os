@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# Dev image: resolve this board's network name and print it on stdout.
+#
+# The name is what the board advertises to the network -- mdnsd's <name>.local and
+# the DHCP hostname option (12) sent by udhcpc. It is NOT the system hostname:
+# /etc/hostname stays "seedsigner-os" (matching the release image), because the
+# SeedSigner app keys OS-specific behavior off os.uname()[1] -- microSD settings
+# storage, card insert/remove detection, and the version screens all test for that
+# exact string.
+#
+# The name is always "seedsigner-<suffix>", so every board stays greppable as
+# seedsigner* and cannot be mistaken for an unrelated host. Only the suffix varies:
+#   1. /mnt/microsd/hostname.txt, first line -- a human-friendly suffix written to
+#      the boot (FAT) partition, same drop-a-file pattern as wifi.txt /
+#      authorized_keys. "plus" gives seedsigner-plus. A leading "seedsigner-" is
+#      stripped first, so writing the full name works too and never doubles up.
+#   2. The last 6 hex of the Pi's board serial. Zero configuration: one image
+#      differentiates itself on any board. The serial is read from /proc/cpuinfo
+#      (with the devicetree node as fallback), both populated before any network
+#      driver loads, so this works on wired-only boards and needs no wlan0.
+#
+# Output is always a valid single DNS label: lowercase, [a-z0-9-] only, no leading
+# or trailing hyphen, 24 characters at most. Never fails -- falls back to a bare
+# "seedsigner" if every source comes up empty.
+
+BOOT_MNT="/mnt/microsd"
+
+# Reduce arbitrary text to a DNS label. busybox tr has no character classes here, so
+# the complement set is spelled out; sed collapses runs and trims the ends.
+sanitize() {
+	printf '%s' "$1" \
+	    | tr 'A-Z' 'a-z' \
+	    | tr -c 'a-z0-9-' '-' \
+	    | sed -e 's/--*/-/g' -e 's/^-//' -e 's/-$//' \
+	    | cut -c1-24
+}
+
+SUFFIX=""
+
+if [ -f "$BOOT_MNT/hostname.txt" ]; then
+	SUFFIX=$(sed -n '1p' "$BOOT_MNT/hostname.txt" | tr -d '\r\n')
+	SUFFIX=$(sanitize "$SUFFIX")
+	# Idempotent: "seedsigner-plus" and "plus" both give seedsigner-plus.
+	SUFFIX=${SUFFIX#seedsigner-}
+fi
+
+if [ -z "$SUFFIX" ]; then
+	SERIAL=$(sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | tail -1)
+	if [ -z "$SERIAL" ] && [ -r /sys/firmware/devicetree/base/serial-number ]; then
+		SERIAL=$(tr -d '\000' < /sys/firmware/devicetree/base/serial-number)
+	fi
+	# Last 6 hex digits: the leading bytes of a Pi serial are shared across boards.
+	SUFFIX=$(printf '%s' "$SERIAL" | sed 's/.*\(.\{6\}\)$/\1/')
+	SUFFIX=$(sanitize "$SUFFIX")
+fi
+
+if [ -n "$SUFFIX" ]; then
+	printf 'seedsigner-%s\n' "$SUFFIX"
+else
+	printf 'seedsigner\n'
+fi
