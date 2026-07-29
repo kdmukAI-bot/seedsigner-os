@@ -11,7 +11,10 @@ EXEC="/usr/sbin/$DAEMON"
 case "$1" in
 	start)
 		printf 'Starting %s: ' "$DAEMON"
-		start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$EXEC"
+		# -N 10: run niced. On a single-core board this daemon competes with the
+		# app's render loop for the only CPU; at a low priority the scheduler hands
+		# the core back to the app instead of letting a mount check preempt a frame.
+		start-stop-daemon -S -q -b -m -N 10 -p "$PIDFILE" -x "$EXEC"
 		[ $? = 0 ] && echo "OK" || echo "FAIL"
 		;;
 	stop)

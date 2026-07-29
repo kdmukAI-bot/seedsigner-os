@@ -14,10 +14,27 @@ DATA_SYS="/sys/class/block/mmcblk0p2"
 DATA_DEV="/dev/mmcblk0p2"
 DATA_MNT="/mnt/data"
 
+# Seconds between polls. This daemon shares a single ARM11 core with the app on a
+# Pi Zero / Zero W, where every wakeup is CPU the LVGL render loop does not get: at
+# a 2s period the display visibly stutters once per poll (not observable on the
+# 4-core A53 boards, where the poll lands on another core). Hot-swap detection is a
+# dev convenience, so trading latency for a smooth display is the right way round.
+POLL_SECS=5
+
+# Fork-free mount test. `grep /proc/mounts` costs a fork+exec on every single poll,
+# which on one core is the other half of the same stutter; `read` is an ash builtin
+# and the redirect is done by the shell, so this loop spawns nothing.
+is_mounted() {
+	while read -r _ mp _; do
+		[ "$mp" = "$DATA_MNT" ] && return 0
+	done < /proc/mounts
+	return 1
+}
+
 while true; do
 	if [ -e "$DATA_SYS/dev" ]; then
 		# Partition present: ensure it is mounted.
-		if ! grep -q " $DATA_MNT " /proc/mounts; then
+		if ! is_mounted; then
 			[ -b "$DATA_DEV" ] || mknod "$DATA_DEV" b $(sed 's/:/ /' "$DATA_SYS/dev")
 			mkdir -p "$DATA_MNT"
 			mount -t ext4 "$DATA_DEV" "$DATA_MNT" 2>/dev/null
@@ -26,10 +43,10 @@ while true; do
 		# Card/partition gone: lazily detach the now-stale mount and clean up
 		# the dangling device node (lazy umount so a shell or the app holding
 		# a path under /mnt/data cannot wedge it).
-		if grep -q " $DATA_MNT " /proc/mounts; then
+		if is_mounted; then
 			umount -l "$DATA_MNT" 2>/dev/null
 		fi
 		[ -b "$DATA_DEV" ] && rm -f "$DATA_DEV"
 	fi
-	sleep 2
+	sleep "$POLL_SECS"
 done
