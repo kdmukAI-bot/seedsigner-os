@@ -63,30 +63,45 @@ US        <- optional country code, defaults to US
 
 Power cycle. If you need more control (hidden SSID, enterprise auth, multiple networks), provide a full `wpa_supplicant.conf` on the boot partition instead.
 
+The same boot partition also takes an `authorized_keys` (for key-based SSH) and a one-line `hostname.txt` (to name the board — see [Finding the device / SSH](#finding-the-device--ssh)).
+
 ### Root password
 
 `seedsigner`. This is set in `<board>-dev_defconfig` (`BR2_TARGET_GENERIC_ROOT_PASSWD`) and reapplied by `<board>-dev/board/post-build.sh` — see the comments there if you change it, since the release rootfs-overlay's `etc/shadow` would otherwise silently overwrite it back to a locked account.
 
 ### Finding the device / SSH
 
-The image runs an mDNS/Zeroconf responder (`mdnsd`), so from any machine on the same link you can just use its `.local` name — no need to hunt for the IP:
+The image runs an mDNS/Zeroconf responder (`mdnsd`), so from any machine on the same link you can use the board's `.local` name — no need to hunt for the IP:
 
 ```bash
-ssh root@seedsigner.local
+ssh root@seedsigner-3a4a21.local
 ```
+
+**Every board answers to its own name.** The name is `seedsigner-<last 6 hex of the board serial>`, derived at boot by `/usr/sbin/dev-name` and published at `/etc/seedsigner-devname`. One image therefore differentiates itself on any number of boards with no per-board configuration, which is what keeps several dev Pis on one LAN distinguishable — in mDNS, in the shell prompt, and in the router's client list.
+
+To find a board's name: it is in the shell prompt (`root@seedsigner-3a4a21 ~ %`) and `network-info` prints it. To enumerate every SeedSigner on the link from another machine:
+
+```bash
+avahi-browse -rt _ssh._tcp        # Linux
+dns-sd -B _ssh._tcp               # macOS
+```
+
+For a name you choose instead, put a one-line `hostname.txt` on the boot partition — `plus` gives `seedsigner-plus.local`. The `seedsigner-` prefix is always applied, so writing the full `seedsigner-plus` works too.
 
 This works over the USB relay, wifi, and ethernet alike, and follows whatever address DHCP hands out (mdnsd re-checks every 10s). macOS and Linux (with nss-mdns/avahi) resolve `.local` out of the box; on Windows it needs Bonjour installed. If `.local` resolution isn't available, run `network-info` from the HDMI console (or check your router/DHCP leases) and `ssh root@<ip>` instead.
 
-The advertised name is `seedsigner` (set in `/etc/default/mdnsd`). The system hostname is `seedsigner-os` — the same as the release image, which the SeedSigner app requires (it keys OS-specific behavior, such as storing settings on the microSD and detecting card insert/removal, off the hostname).
+The same name is sent as the DHCP hostname (option 12) by every `udhcpc` the image starts, so the router's client list and its local DNS show it too. Without it a router has only the Raspberry Pi MAC OUI to label with, and every board looks alike.
 
-The image is **IPv4-only** — IPv6 is disabled via `ipv6.disable=1` on the kernel command line (`<board>-dev/board/boot_cmdline.txt`). Without this the USB-relay link picks up a link-local/ULA IPv6 that `ssh root@seedsigner.local` would try first and stall on before falling back to IPv4; with IPv6 off, `seedsigner.local` resolves to the IPv4 address only and plain `ssh root@seedsigner.local` connects directly.
+The system hostname stays `seedsigner-os` on every image — the same as the release image, which the SeedSigner app requires (it keys OS-specific behavior, such as storing settings on the microSD and detecting card insert/removal, off the hostname). Only the advertised name varies per board.
+
+The image is **IPv4-only** — IPv6 is disabled via `ipv6.disable=1` on the kernel command line (`<board>-dev/board/boot_cmdline.txt`). Without this the USB-relay link picks up a link-local/ULA IPv6 that `ssh root@<name>.local` would try first and stall on before falling back to IPv4; with IPv6 off, the name resolves to the IPv4 address only and plain `ssh root@<name>.local` connects directly.
 
 ### USB relay networking
 
 Plug the Pi into a computer over its USB OTG port (see the board table under [USB relay](#whats-added) — the Zero-family micro-USB data port or the Pi 4 USB-C port; not available on the Pi 2/3 Model B). Within a few seconds:
 
 - If the host is **not** sharing its internet connection, the Pi assigns itself `10.55.0.1` and runs a small DHCP server (`udhcpd`, range `10.55.0.2`–`10.55.0.6`), so the host auto-configures its side of the link too. Just `ssh root@10.55.0.1`.
-- If the host **is** sharing its internet connection (macOS: System Settings → General → Sharing → Internet Sharing, share to the "RNDIS/Ethernet Gadget"/USB interface), the Pi detects the host's DHCP server instead and takes a normal lease from it (typically `192.168.2.x` on macOS), giving the Pi an actual internet route for `git clone`/`pip`/etc. The lease address can change between reboots — this is exactly why `ssh root@seedsigner.local` (see above) is the easiest way in. Otherwise find the address with `network-info`, or on the host: `arp -a | grep bridge100` (macOS).
+- If the host **is** sharing its internet connection (macOS: System Settings → General → Sharing → Internet Sharing, share to the "RNDIS/Ethernet Gadget"/USB interface), the Pi detects the host's DHCP server instead and takes a normal lease from it (typically `192.168.2.x` on macOS), giving the Pi an actual internet route for `git clone`/`pip`/etc. The lease address can change between reboots — this is exactly why `ssh root@<name>.local` (see above) is the easiest way in. Otherwise find the address with `network-info`, or on the host: `arp -a | grep bridge100` (macOS).
 
 ### Installing Python packages
 
