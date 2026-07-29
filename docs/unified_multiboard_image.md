@@ -116,6 +116,31 @@ The GPU firmware blobs live at the FAT root, **outside** `os_prefix` (it only af
 files, not firmware). `start.elf` and `start4.elf` coexist on one partition — this is
 exactly how stock Raspberry Pi OS ships.
 
+#### The `--dev` variant
+
+`MULTIBOARD_DEV=1` (set by `build.sh --dev --multiboard`) combines the `<board>-dev.img`
+inputs instead and writes `seedsigner_os.<branch>.multiboard-dev.img`. Dev images differ in
+two ways the assembly has to account for:
+
+- **A second partition.** Dev images carry an ext4 filesystem that `S30devdata` mounts at
+  `/mnt/data`, so the combined card gets one too — copied verbatim out of the first selected
+  bucket, since it is board-agnostic and pristine as genimage leaves it. It stays the *last*
+  partition, which is what lets `S30devdata` grow it to fill the card on first boot.
+
+  ```
+  p1  type c   FAT32   config.txt + firmware blobs + /armv6/ + /pi02w/ …
+  p2  type 83  ext4    /mnt/data — shared by whichever board booted
+  ```
+
+  Because partition 1 no longer runs to the end of the disk, the boot filesystem is sized
+  explicitly and every partition lookup takes the *first* table row. Reading the last row
+  (fine when there is only one) would hand back the data partition and every `mcopy` into
+  the image would fail.
+
+- **Different boot settings.** The generated `config.txt` adds `hdmi_force_hotplug=1` and the
+  per-board `dtoverlay=dwc2` USB-gadget lines, and omits the `disable-wifi` / `disable-bt`
+  overlays the release path emits — a dev image needs its radios.
+
 ### Model → build routing
 
 | Filter token(s) | `os_prefix` | Build |
