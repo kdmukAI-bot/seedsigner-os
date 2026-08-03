@@ -25,6 +25,8 @@ help()
       --dev            Builds developer version of images
       --no-clean       Leave previous build, target, and output files
       --skip-repo      Skip pulling repo, assume rootfs-overlay/opt is populated with app code
+      --multiboard     Also combine the images built by this run into one image that boots
+                       every board it covers (see docs/multiboard_image.md)
       --app-repo       Build image with not official seedsigner github repo
       --app-branch     Build image with repo branch other than default
       --app-commit-id  Build image with specific repo commit id
@@ -271,6 +273,9 @@ while (( "$#" )); do
   --skip-repo)
     SKIPREPO=0; shift
     ;;
+  --multiboard)
+    MULTIBOARD=0; shift
+    ;;
   --no-op)
     NO_OP=0; shift
     ;;
@@ -307,6 +312,13 @@ fi
 # Only allow 1 architecture related argument flag
 if [ $ARCH_CNT -gt 1 ]; then
   echo "Invalid number of architecture arguments" >&2
+  exit 3
+fi
+
+# Rejected here rather than after the builds: --dev images carry a second data
+# partition, which the combine step has no way to merge.
+if ! [ -z ${MULTIBOARD} ] && ! [ -z ${DEVBUILD} ]; then
+  echo "Error: --multiboard cannot combine --dev images; they carry a second data partition" >&2
   exit 3
 fi
 
@@ -383,6 +395,25 @@ fi
 # build for pi4
 if ! [ -z ${PI4_FLAG} ]; then
   build_image "pi4${DEVARG}" "${CLEAN_ARG}" "${SKIPREPO_ARG}"
+fi
+
+# Combine the images this run produced into one image that boots every board it
+# covers. Purely additive: it reads the per-board images out of images/ and
+# leaves them untouched, so they stay byte-reproducible.
+if ! [ -z ${MULTIBOARD} ]; then
+  # Pass the boards THIS run built, so an image left over in images/ from an
+  # earlier build cannot end up in the combined image.
+  if   ! [ -z ${ALL_FLAG} ];   then MB_BOARDS="pi0 pi2 pi02w pi4"
+  elif ! [ -z ${PI0_FLAG} ];   then MB_BOARDS="pi0"
+  elif ! [ -z ${PI2_FLAG} ];   then MB_BOARDS="pi2"
+  elif ! [ -z ${PI02W_FLAG} ]; then MB_BOARDS="pi02w"
+  elif ! [ -z ${PI4_FLAG} ];   then MB_BOARDS="pi4"
+  else MB_BOARDS=""
+  fi
+
+  VERSION="${seedsigner_app_repo_commit_id:-$seedsigner_app_repo_branch}" \
+    MULTIBOARD_BOARDS="${MB_BOARDS}" \
+    bash "${cur_dir}/combine-multiboard.sh"
 fi
 
 exit 0

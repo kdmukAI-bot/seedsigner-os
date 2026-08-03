@@ -180,3 +180,22 @@ That image can be burned to an SD card and run in your SeedSigner.
 |Raspberry Pi 3 Model B |`seedsigner_os.<tag>.pi02w.img`    | --pi02w             |
 |Raspberry Pi 4 Model B |`seedsigner_os.<tag>.pi4.img`      | --pi4               |
 |Build all targets      |(all of the above)                 | --all               |
+|All of the above in one image |`seedsigner_os.<tag>.multiboard.img` | --all --multiboard |
+
+### One image for every board
+`--multiboard` additionally combines the images a build produced into a single
+`seedsigner_os.<tag>.multiboard.img` that boots on any of the boards above, so
+there is no need to pick the right download. Each board still loads only its own
+kernel, so RAM use is unchanged. The per-board images are read, not modified, and
+remain byte-reproducible.
+
+Because the combine step only reads finished images, it can also repackage a
+release you already have without rebuilding anything:
+
+```bash
+# with the four published seedsigner_os.<tag>.<board>.img files in images/
+opt/combine-multiboard.sh
+```
+
+See [Unified multi-board image](multiboard_image.md) for how it works and how to
+verify one.

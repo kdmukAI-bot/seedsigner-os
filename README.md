@@ -17,6 +17,7 @@
 * [Overview](#overview)
 * [Building](docs/building.md)
 * [Building (without Docker)](docs/without_docker.md)
+* [Unified multi-board image](docs/multiboard_image.md)
 * [SeedSigner OS structure](docs/structure.md)
 * [Dev workflow](docs/dev_workflow.md)
 * [Customizing Buildroot](docs/customize_buildroot.md)
