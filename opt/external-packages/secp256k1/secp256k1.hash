@@ -1,3 +1,4 @@
-# md5, sha256 from https://github.com/bitcoin-core/secp256k1/releases
-sha256 785bb98e7d6705c51c8dfa8ac3af6aa2ccfa3774714d51c0b9e28fac1146e9f1 secp256k1-0.6.0.tar.gz
-md5 66f0a9822ffa20e44a0ff9394b0c82ce secp256k1-0.6.0.tar.gz
+# sha256 of https://github.com/bitcoin-core/secp256k1/archive/<commit>.tar.gz
+sha256  0d40f94233fab6f21abe983dd97314d55a3b726fb363724a3cd885a9e1bbf86a  secp256k1-1758a92ffd896af533b142707e9892ea6e15e5db.tar.gz
+# Locally computed
+sha256  a735999c7e5649df6fcda6fb06ab97435851c392b1b93494ae8725f37441632f  COPYING
