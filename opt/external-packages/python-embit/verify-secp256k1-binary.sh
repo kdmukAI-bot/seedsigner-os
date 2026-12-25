@@ -1,29 +1,23 @@
 #!/bin/sh
 #
-# embit's secp256k1 must be the pre-compiled libsecp256k1 and there must be no
-# trace of the pure python secp256k1 fallback.
+# embit's secp256k1 must be the libsecp256k1 that the secp256k1 package built
+# from source, and there must be no trace of the pure python secp256k1 fallback.
 #
 # Two things can go wrong, and they are not equally visible:
 #
 #   - libsecp256k1 is missing or unusable. embit raises at import and the app
 #     never starts. Loud, but much better caught at build time than on first
-#     boot. Checks 2-4.
+#     boot. Checks 2-5.
 #
 #   - The pure python fallback is back in the image. Now if the library ever
 #     fails to load, embit no longer raises -- it quietly signs with python
 #     instead, on a device that looks and behaves like a working one. Check 1.
 #
-# This is a gatekeeper for the embit version pinned in python-embit.mk, not a
-# permanent fixture. Both projects are moving the same direction: upstream embit
-# has dropped the prebuilt binaries from its recent releases, on the reasoning
-# that each application is better off compiling libsecp256k1 itself, and there is
-# an open PR there to remove the pure python fallback outright. SeedSigner
-# intends to land in the same place -- no fallback in the tree at all, and our
-# own build of libsecp256k1. At that point checks 3 and 4 describe a layout that
-# no longer exists and this script should be rewritten or retired.
-#
-# Until then it stays deliberately coupled to the layout embit ships today. An
-# embit bump will trip checks 3 and 4 rather than pass quietly, and that is the
+# The embit that python-embit.mk pins, SeedSigner's fork of 0.8.2, has no
+# fallback and ships no binaries. python-embit.mk links the secp256k1 package's
+# /usr/lib/libsecp256k1.so.0 into embit/util/prebuilt/libsecp256k1.so, where
+# embit's loader finds it. Checks 3-5 describe that layout. An embit bump that
+# changes the layout will trip them rather than pass quietly, and that is the
 # intended behavior: bumping embit here is a rare and deliberate act, so the
 # build stopping is how it earns the attention it deserves.
 #
@@ -76,27 +70,17 @@ for mod in secp256k1 ctypes_secp256k1; do
 		|| fail "embit/util/${mod} is missing -- embit cannot bind to libsecp256k1"
 done
 
-# 3. Both ARM prebuilts must ship. All eight board configs are 32-bit ARM
-#    (BR2_arm=y), so platform.machine() reports armv6l (pi0) or armv7l (the rest)
-#    and embit looks up prebuilt/libsecp256k1_linux_<machine>.so by that exact
-#    name. Neither file alone covers every board.
-for so in libsecp256k1_linux_armv6l.so libsecp256k1_linux_armv7l.so; do
-	[ -f "${UTIL_DIR}/prebuilt/${so}" ] \
-		|| fail "prebuilt/${so} is missing -- boards reporting that machine type would have no library to load"
-done
-
-# 4. Nothing else should be in prebuilt/. A foreign-platform binary here is dead
-#    weight in a signing image, and its presence means the post-build cleanup has
-#    drifted from the set of files embit actually installs.
+# 3. prebuilt/ must hold exactly one entry: the link python-embit.mk installs,
+#    pointing at the library the secp256k1 package built. Any binary here would
+#    be one that SeedSigner OS didn't build.
 #    Same two-part shape as check 1: the scan must complete before an empty
 #    result can be read as "nothing extra".
-#    -mindepth 1 rather than -type f, so a symlink or a subdirectory counts as
-#    "something else" too, and -path rather than -name, so the two exemptions
-#    apply to those exact two entries and not to any file that merely shares
-#    their basename further down.
-if ! EXTRA="$(find "${UTIL_DIR}/prebuilt" -mindepth 1 \
-	! -path "${UTIL_DIR}/prebuilt/libsecp256k1_linux_armv6l.so" \
-	! -path "${UTIL_DIR}/prebuilt/libsecp256k1_linux_armv7l.so")"; then
+LINK="${UTIL_DIR}/prebuilt/libsecp256k1.so"
+[ -L "${LINK}" ] \
+	|| fail "embit/util/prebuilt/libsecp256k1.so is missing or not a symlink; python-embit.mk's PYTHON_EMBIT_LINK_SECP256K1 installs it"
+[ "$(readlink "${LINK}")" = "/usr/lib/libsecp256k1.so.0" ] \
+	|| fail "embit/util/prebuilt/libsecp256k1.so points at $(readlink "${LINK}"), not /usr/lib/libsecp256k1.so.0"
+if ! EXTRA="$(find "${UTIL_DIR}/prebuilt" -mindepth 1 ! -path "${LINK}")"; then
 	fail "could not scan ${UTIL_DIR}/prebuilt -- see find's errors above"
 fi
 if [ -n "${EXTRA}" ]; then
@@ -104,4 +88,32 @@ if [ -n "${EXTRA}" ]; then
 ${EXTRA}"
 fi
 
-echo "verify-secp256k1-binary: OK (pre-compiled libsecp256k1 only, no Python fallback)"
+# 4. The link's target must exist in the image.
+LIB="$(readlink -f "${TARGET_DIR}/usr/lib/libsecp256k1.so.0")" \
+	|| fail "could not resolve ${TARGET_DIR}/usr/lib/libsecp256k1.so.0"
+case "${LIB}" in
+	"$(cd "${TARGET_DIR}" && pwd -P)"/*) ;;
+	*) fail "/usr/lib/libsecp256k1.so.0 resolves outside the target tree: ${LIB}" ;;
+esac
+[ -f "${LIB}" ] || fail "/usr/lib/libsecp256k1.so.0 is missing; is BR2_PACKAGE_SECP256K1 enabled?"
+
+# 5. The library must export the functions of every module embit uses. embit's
+#    loader hides a wrapper whose C function is missing, so a library built
+#    without a module would load, and the feature would fail only when used.
+READELF="$(ls "${HOST_DIR:?HOST_DIR is not set}"/bin/*-readelf 2>/dev/null | head -n 1)"
+[ -n "${READELF}" ] || fail "no readelf in ${HOST_DIR}/bin"
+EXPORTS="$("${READELF}" --dyn-syms -W "${LIB}" | awk '$5 == "GLOBAL" && $7 != "UND" { print $8 }')" \
+	|| fail "could not read the symbols of ${LIB}"
+for sym in \
+	secp256k1_ecdsa_sign \
+	secp256k1_ecdsa_recover \
+	secp256k1_ecdh \
+	secp256k1_keypair_create \
+	secp256k1_xonly_pubkey_from_pubkey \
+	secp256k1_schnorrsig_sign \
+	secp256k1_schnorrsig_verify; do
+	echo "${EXPORTS}" | grep -qx "${sym}" \
+		|| fail "${LIB} does not export ${sym}; check SECP256K1_CONF_OPTS in secp256k1.mk"
+done
+
+echo "verify-secp256k1-binary: OK (libsecp256k1 from the secp256k1 package, no Python fallback)"

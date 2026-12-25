@@ -1,7 +1,8 @@
 config BR2_PACKAGE_PYTHON_EMBIT
 	bool "python-embit"
+	select BR2_PACKAGE_SECP256K1 # runtime: embit's ctypes bindings
 	help
-      yet another bitcoin library
+	  A minimal bitcoin library, built here from SeedSigner's fork of
+	  embit 0.8.2.
 
-	  https://pypi.org/project/embit
-      Yeah SeedSigner!    
+	  https://github.com/kdmukAI-bot/embit/tree/seedsigner-0.8.2

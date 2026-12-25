@@ -1,3 +1,4 @@
-# md5, sha256 from https://pypi.org/project/embit/#copy-hash-modal-0adf5c0d-26d5-4b77-b9d4-2ebd488fb1c9
-md5  caf6ad1aed678dbf50b00b94e54a8462  embit-0.8.0.tar.gz
-sha256	8bf4b10073c67400370ce523fb16f035fe759f6fdd987c579bdcc268d75ed770  embit-0.8.0.tar.gz
+# sha256 of https://github.com/kdmukAI-bot/embit/archive/<commit>.tar.gz
+sha256  9d3061e8c19155c68ae3e22f8c1d1a45d9324d1d4360a4cf0912f265d08a757c  python-embit-27870fa7891a62bca236c67f84f966691c3f3d78.tar.gz
+# Locally computed
+sha256  9ad8a650264e6409ba9ebacef1414e1636fb7515665306adddf4da6b0bb0e6e6  LICENSE
